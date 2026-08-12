@@ -55,28 +55,43 @@ class LeadService:
             logger.exception("Cannot send Telegram notification", extra={"lead_id": lead.id})
 
     def select_manager(self) -> User:
-        """Choose the least-loaded available manager, then the least recently assigned."""
+        """Choose the least-loaded available manager, then the least recently assigned.
+
+        Locks manager rows for the duration of the caller's transaction so concurrent
+        lead creations serialize instead of reading the same stale load counts.
+        """
         now = datetime.now(UTC)
-        rows = self.db.execute(
-            select(User, func.count(Lead.id), func.max(Lead.transferred_at))
-            .outerjoin(Lead, Lead.manager_id == User.id)
+        managers = self.db.scalars(
+            select(User)
             .where(User.role == UserRole.MANAGER, User.is_active.is_(True))
-            .group_by(User.id)
+            .with_for_update()
         ).all()
-        available = [
-            row for row in rows if row[0].is_available_at(now, settings.distribution_timezone)
-        ]
+        available = [m for m in managers if m.is_available_at(now, settings.distribution_timezone)]
         if not available:
             raise NoAvailableManagerError("Сейчас нет менеджеров на смене")
-        manager, _, _ = min(
+        manager_ids = [m.id for m in available]
+        load = dict(
+            self.db.execute(
+                select(Lead.manager_id, func.count(Lead.id))
+                .where(Lead.manager_id.in_(manager_ids))
+                .group_by(Lead.manager_id)
+            ).all()
+        )
+        last_assigned = dict(
+            self.db.execute(
+                select(Lead.manager_id, func.max(Lead.transferred_at))
+                .where(Lead.manager_id.in_(manager_ids))
+                .group_by(Lead.manager_id)
+            ).all()
+        )
+        return min(
             available,
-            key=lambda row: (
-                row[1],
-                row[2].timestamp() if row[2] else float("-inf"),
-                row[0].id,
+            key=lambda m: (
+                load.get(m.id, 0),
+                last_assigned[m.id].timestamp() if last_assigned.get(m.id) else float("-inf"),
+                m.id,
             ),
         )
-        return manager
 
     def update(self, lead: Lead, data: LeadUpdate) -> Lead:
         changes = data.model_dump(exclude_unset=True)
