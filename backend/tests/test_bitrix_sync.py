@@ -1,11 +1,16 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+import app.services.bitrix_sync as bitrix_sync
 from app.integrations.bitrix24 import BitrixObject
 from app.models.crm import CrmSource, CrmStageEvent
 from app.models.lead import Lead, LeadSyncStatus
 from app.models.user import User, UserRole
-from app.services.bitrix_sync import MAX_BITRIX_SYNC_ATTEMPTS, BitrixSyncService
+from app.services.bitrix_sync import (
+    BITRIX_SYNC_BATCH_SIZE,
+    MAX_BITRIX_SYNC_ATTEMPTS,
+    BitrixSyncService,
+)
 
 
 class FakeBitrixGateway:
@@ -92,6 +97,44 @@ def test_bitrix_sync_abandons_lead_after_max_attempts(db: Session):
     assert service.create_pending_leads() == 0
     db.refresh(lead)
     assert lead.sync_attempts == MAX_BITRIX_SYNC_ATTEMPTS
+
+
+def test_bitrix_sync_throttles_and_batches_create_pending_leads(db: Session, monkeypatch):
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(bitrix_sync.time, "sleep", lambda seconds: sleep_calls.append(seconds))
+
+    manager = db.scalar(select(User).where(User.role == UserRole.MANAGER))
+    assert manager
+    manager.bitrix_user_id = "24"
+    for i in range(BITRIX_SYNC_BATCH_SIZE + 2):
+        db.add(Lead(phone=f"+7999000{i:04d}", source="WEB", manager_id=manager.id))
+    db.commit()
+
+    service = BitrixSyncService(db, FakeBitrixGateway())
+    assert service.create_pending_leads() == BITRIX_SYNC_BATCH_SIZE
+    assert len(sleep_calls) == BITRIX_SYNC_BATCH_SIZE - 1
+
+
+def test_bitrix_sync_throttles_and_batches_monitor_entities(db: Session, monkeypatch):
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(bitrix_sync.time, "sleep", lambda seconds: sleep_calls.append(seconds))
+
+    manager = db.scalar(select(User).where(User.role == UserRole.MANAGER))
+    assert manager
+    for i in range(BITRIX_SYNC_BATCH_SIZE + 2):
+        db.add(
+            Lead(
+                phone=f"+7999001{i:04d}",
+                source="WEB",
+                manager_id=manager.id,
+                bitrix_lead_id="501",
+            )
+        )
+    db.commit()
+
+    service = BitrixSyncService(db, FakeBitrixGateway())
+    assert service.monitor_entities() == BITRIX_SYNC_BATCH_SIZE
+    assert len(sleep_calls) == BITRIX_SYNC_BATCH_SIZE - 1
 
 
 def test_bitrix_sources_creation_and_lead_to_deal_monitoring(db: Session):

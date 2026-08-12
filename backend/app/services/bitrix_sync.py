@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select
@@ -12,6 +13,15 @@ from app.models.lead import Lead, LeadSyncStatus
 logger = logging.getLogger(__name__)
 
 MAX_BITRIX_SYNC_ATTEMPTS = 10
+# Bitrix24 webhooks are limited to ~2 requests/second; pacing calls and batching
+# each cycle keeps a large backlog from bursting past that limit.
+BITRIX_REQUEST_DELAY_SECONDS = 0.5
+BITRIX_SYNC_BATCH_SIZE = 20
+
+
+def _throttle(index: int, total: int) -> None:
+    if index < total - 1:
+        time.sleep(BITRIX_REQUEST_DELAY_SECONDS)
 
 
 def _parse_datetime(value: str | None) -> datetime | None:
@@ -60,9 +70,10 @@ class BitrixSyncService:
                 or_(Lead.next_crm_retry_at.is_(None), Lead.next_crm_retry_at <= now),
             )
             .order_by(Lead.created_at)
+            .limit(BITRIX_SYNC_BATCH_SIZE)
         ).all()
         created = 0
-        for lead in leads:
+        for index, lead in enumerate(leads):
             try:
                 if not lead.manager or not lead.manager.bitrix_user_id:
                     raise ValueError("У назначенного менеджера не указан Bitrix User ID")
@@ -102,15 +113,19 @@ class BitrixSyncService:
                         current.next_crm_retry_at = now + timedelta(seconds=delay)
                     self.db.commit()
                 logger.exception("Cannot create Bitrix lead %s", lead.id)
+            _throttle(index, len(leads))
         return created
 
     def monitor_entities(self) -> int:
         leads = self.db.scalars(
-            select(Lead).where(Lead.bitrix_lead_id.is_not(None)).order_by(Lead.id)
+            select(Lead)
+            .where(Lead.bitrix_lead_id.is_not(None))
+            .order_by(Lead.last_crm_sync_at.asc().nulls_first())
+            .limit(BITRIX_SYNC_BATCH_SIZE)
         ).all()
         lead_statuses = self._status_map("STATUS")
         checked = 0
-        for lead in leads:
+        for index, lead in enumerate(leads):
             try:
                 crm_lead = self.gateway.get_lead(lead.bitrix_lead_id or "")
                 lead_stage = str(crm_lead.get("STATUS_ID") or "")
@@ -144,6 +159,7 @@ class BitrixSyncService:
                     current.last_crm_sync_at = datetime.now(UTC)
                     self.db.commit()
                 logger.exception("Cannot monitor Bitrix entities for lead %s", lead.id)
+            _throttle(index, len(leads))
         return checked
 
     def _monitor_deal(self, lead: Lead) -> None:
