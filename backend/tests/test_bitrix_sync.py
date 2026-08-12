@@ -1,0 +1,98 @@
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.integrations.bitrix24 import BitrixObject
+from app.models.crm import CrmSource, CrmStageEvent
+from app.models.lead import Lead, LeadSyncStatus
+from app.models.user import User, UserRole
+from app.services.bitrix_sync import BitrixSyncService
+
+
+class FakeBitrixGateway:
+    def list_sources(self):
+        return [
+            {"STATUS_ID": "WEB", "NAME": "Сайт Bitrix", "SORT": "10"},
+            {"STATUS_ID": "CALL", "NAME": "Телефон", "SORT": "20"},
+        ]
+
+    def create_lead(self, **_kwargs):
+        return BitrixObject(lead_id="501")
+
+    def list_statuses(self, entity_id: str):
+        if entity_id == "STATUS":
+            return [{"STATUS_ID": "CONVERTED", "NAME": "Качественный лид"}]
+        return [{"STATUS_ID": "NEW", "NAME": "Новая сделка"}]
+
+    def get_lead(self, _lead_id: str):
+        return {
+            "ID": "501",
+            "STATUS_ID": "CONVERTED",
+            "STATUS_SEMANTIC_ID": "S",
+            "DATE_MODIFY": "2026-08-10T10:00:00+03:00",
+        }
+
+    def find_deal_by_lead(self, _lead_id: str):
+        return {"ID": "701"}
+
+    def get_deal(self, _deal_id: str):
+        return {
+            "ID": "701",
+            "LEAD_ID": "501",
+            "CATEGORY_ID": "0",
+            "STAGE_ID": "NEW",
+            "STAGE_SEMANTIC_ID": "P",
+            "MOVED_TIME": "2026-08-10T10:01:00+03:00",
+        }
+
+    def list_stage_history(self, entity_type_id: int, _owner_id: str):
+        if entity_type_id == 1:
+            return [
+                {
+                    "ID": "1001",
+                    "STATUS_ID": "CONVERTED",
+                    "STATUS_SEMANTIC_ID": "S",
+                    "CREATED_TIME": "2026-08-10T10:00:00+03:00",
+                }
+            ]
+        return [
+            {
+                "ID": "2001",
+                "STAGE_ID": "NEW",
+                "STAGE_SEMANTIC_ID": "P",
+                "CREATED_TIME": "2026-08-10T10:01:00+03:00",
+            }
+        ]
+
+
+def test_bitrix_sources_creation_and_lead_to_deal_monitoring(db: Session):
+    manager = db.scalar(select(User).where(User.role == UserRole.MANAGER))
+    assert manager
+    manager.bitrix_user_id = "24"
+    lead = Lead(phone="+79990001122", source="WEB", manager_id=manager.id)
+    db.add(lead)
+    db.commit()
+
+    service = BitrixSyncService(db, FakeBitrixGateway())
+    assert service.sync_sources() == 2
+    active_sources = db.scalars(select(CrmSource).where(CrmSource.is_active)).all()
+    assert [source.external_id for source in active_sources] == [
+        "WEB",
+        "CALL",
+    ]
+    assert service.create_pending_leads() == 1
+    assert lead.bitrix_lead_id == "501"
+    assert lead.sync_status == LeadSyncStatus.SYNCED
+
+    assert service.monitor_entities() == 1
+    db.refresh(lead)
+    assert lead.bitrix_lead_status_id == "CONVERTED"
+    assert lead.bitrix_deal_id == "701"
+    assert lead.bitrix_deal_stage_id == "NEW"
+    assert lead.current_status == "deal:NEW"
+    events = list(db.scalars(select(CrmStageEvent).where(CrmStageEvent.lead_id == lead.id)))
+    assert [(event.entity_type, event.stage_id) for event in events] == [
+        ("lead", "CONVERTED"),
+        ("deal", "NEW"),
+    ]
+    assert service.monitor_entities() == 1
+    assert db.scalar(select(func.count(CrmStageEvent.id))) == 2
