@@ -1,0 +1,41 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [master]
+
+jobs:
+  deploy:
+    name: Deploy to production
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deploy secrets are configured
+        id: secrets
+        run: |
+          if [ -n "${{ secrets.DEPLOY_HOST }}" ] && [ -n "${{ secrets.DEPLOY_SSH_KEY }}" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip — deploy secrets not configured
+        if: steps.secrets.outputs.ready == 'false'
+        run: |
+          echo "::notice::DEPLOY_HOST / DEPLOY_SSH_KEY не заданы в Settings → Secrets and variables → Actions — деплой пропущен. CI прошёл, но на сервер ничего не выкладывалось. См. раздел CI/CD в README."
+
+      - name: Deploy over SSH
+        if: steps.secrets.outputs.ready == 'true'
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_SSH_USER || 'root' }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script: |
+            set -e
+            cd ${{ secrets.DEPLOY_APP_DIR || '/home/zadkiel/projects/leadflow' }}
+            git pull --ff-only
+            docker compose up -d --build
+            curl --fail --silent --show-error http://127.0.0.1:8031/api/v1/health

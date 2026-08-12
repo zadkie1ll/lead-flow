@@ -75,6 +75,21 @@ cd backend && pytest && ruff check .
 cd frontend && npm run build
 ```
 
+## CI/CD
+
+`.github/workflows/ci.yml` на каждый push и pull request гоняет `pytest` + `ruff check` для бэкенда и `npm run lint` + `npm test` + `npm run build` для фронтенда.
+
+`.github/workflows/deploy.yml` запускается автоматически после успешного `CI` на ветке `master` и деплоит на прод по SSH (`git pull` + `docker compose up -d --build` + healthcheck). Пока в репозитории не заданы секреты — джоба просто пропускается с уведомлением, ничего не ломается.
+
+Чтобы включить автодеплой, добавь в **Settings → Secrets and variables → Actions**:
+
+| Секрет | Обязателен | Описание |
+|---|---|---|
+| `DEPLOY_HOST` | да | IP или домен сервера |
+| `DEPLOY_SSH_KEY` | да | приватный SSH-ключ с доступом на сервер |
+| `DEPLOY_SSH_USER` | нет | пользователь SSH, по умолчанию `root` |
+| `DEPLOY_APP_DIR` | нет | путь до проекта на сервере, по умолчанию `/home/zadkiel/projects/leadflow` |
+
 ## Границы первого этапа
 
 Telegram пока подключён только на уровне адаптера. Bitrix24 работает через отдельный worker: создаёт CRM-лиды, синхронизирует справочник источников, отслеживает конвертацию лида в сделку и сохраняет историю перемещения по стадиям.

@@ -41,7 +41,12 @@ def test_admin_can_create_user_and_lead(client: TestClient):
     manager_id = user_response.json()["id"]
     lead_response = client.post(
         "/api/v1/leads",
-        json={"phone": "+7 999 123-45-67", "name": "Иван", "source": "website", "manager_id": manager_id},
+        json={
+            "phone": "+7 999 123-45-67",
+            "name": "Иван",
+            "source": "website",
+            "manager_id": manager_id,
+        },
     )
     assert lead_response.status_code == 201
     assert lead_response.json()["manager"]["id"] == manager_id
@@ -69,10 +74,8 @@ def test_manager_sees_only_own_leads(client: TestClient):
 def test_manager_cannot_manage_users_or_create_leads(client: TestClient):
     login_as(client, "manager@testing.example.com")
     assert client.get("/api/v1/users").status_code == 403
-    assert (
-        client.post("/api/v1/leads", json={"phone": "+79990000000", "source": "website"}).status_code
-        == 403
-    )
+    response = client.post("/api/v1/leads", json={"phone": "+79990000000", "source": "website"})
+    assert response.status_code == 403
 
 
 def test_leads_are_automatically_balanced_between_available_managers(client: TestClient):
