@@ -3,7 +3,7 @@ import signal
 import time
 from datetime import UTC, datetime, timedelta
 
-from app.core.config import settings
+from app.core.config import settings, warn_if_insecure_defaults
 from app.db.session import SessionLocal
 from app.integrations.bitrix24 import Bitrix24Gateway
 from app.services.bitrix_sync import BitrixSyncService
@@ -11,6 +11,7 @@ from app.services.bitrix_sync import BitrixSyncService
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
+warn_if_insecure_defaults(settings)
 running = True
 
 

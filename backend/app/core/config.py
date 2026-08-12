@@ -1,7 +1,10 @@
+import logging
 from functools import lru_cache
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -28,6 +31,20 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def warn_if_insecure_defaults(config: Settings) -> None:
+    defaults = Settings.model_fields
+    if config.jwt_secret == defaults["jwt_secret"].default:
+        logger.warning(
+            "JWT_SECRET использует значение по умолчанию из репозитория — "
+            "замените его перед деплоем в продакшн"
+        )
+    if config.first_admin_password == defaults["first_admin_password"].default:
+        logger.warning(
+            "FIRST_ADMIN_PASSWORD использует значение по умолчанию из репозитория — "
+            "замените его перед деплоем в продакшн"
+        )
 
 
 settings = get_settings()
