@@ -6,6 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.routes.auth import _failed_attempts
 from app.core.security import hash_password
 from app.db.base import Base
 from app.db.session import get_db
@@ -19,6 +20,7 @@ TestingSession = sessionmaker(bind=engine, expire_on_commit=False)
 
 @pytest.fixture(autouse=True)
 def reset_database():
+    _failed_attempts.clear()
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     with TestingSession() as db:

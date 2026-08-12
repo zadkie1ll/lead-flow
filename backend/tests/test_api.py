@@ -10,6 +10,15 @@ def test_login_and_current_user(client: TestClient):
     assert response.json()["role"] == "admin"
 
 
+def test_login_is_rate_limited_after_repeated_failures(client: TestClient):
+    payload = {"email": "admin@testing.example.com", "password": "wrong-password"}
+    for _ in range(5):
+        response = client.post("/api/v1/auth/login", json=payload)
+        assert response.status_code == 401
+    blocked = client.post("/api/v1/auth/login", json=payload)
+    assert blocked.status_code == 429
+
+
 def test_admin_can_create_user_and_lead(client: TestClient):
     headers = auth_header(client, "admin@testing.example.com")
     user_response = client.post(
