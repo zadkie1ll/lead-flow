@@ -1,28 +1,23 @@
 from collections.abc import Callable
 
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.user import User, UserRole
 
-bearer = HTTPBearer(auto_error=False)
+ACCESS_TOKEN_COOKIE = "access_token"
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    db: Session = Depends(get_db),
-) -> User:
+def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     unauthorized = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Требуется авторизация",
-        headers={"WWW-Authenticate": "Bearer"},
+        status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация"
     )
-    if not credentials:
+    token = request.cookies.get(ACCESS_TOKEN_COOKIE)
+    if not token:
         raise unauthorized
-    subject = decode_access_token(credentials.credentials)
+    subject = decode_access_token(token)
     if not subject or not subject.isdigit():
         raise unauthorized
     user = db.get(User, int(subject))

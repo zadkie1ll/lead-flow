@@ -6,30 +6,27 @@ interface AuthValue {
   user: User | null
   loading: boolean
   login(email: string, password: string): Promise<void>
-  logout(): void
+  logout(): Promise<void>
 }
 
 const AuthContext = createContext<AuthValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
-  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem('access_token')))
+  const [loading, setLoading] = useState(true)
 
+  // Сессия хранится в httpOnly-куке, JS её не видит — единственный способ
+  // узнать, залогинен ли пользователь, это спросить бэкенд.
   useEffect(() => {
-    if (!localStorage.getItem('access_token')) return
     api<User>('/auth/me').then(setUser).catch(() => setUser(null)).finally(() => setLoading(false))
   }, [])
 
   const login = async (email: string, password: string) => {
-    const token = await api<{ access_token: string }>('/auth/login', {
-      method: 'POST', body: JSON.stringify({ email, password }),
-    })
-    localStorage.setItem('access_token', token.access_token)
-    setUser(await api<User>('/auth/me'))
+    setUser(await api<User>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }))
   }
 
-  const logout = () => {
-    localStorage.removeItem('access_token')
+  const logout = async () => {
+    await api('/auth/logout', { method: 'POST' }).catch(() => undefined)
     setUser(null)
   }
 

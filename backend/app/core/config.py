@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     telegram_bot_token: str | None = None
     distribution_timezone: str = "Europe/Moscow"
     distribution_switch_time: str = Field(default="17:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    cookie_secure: bool = False
 
 
 @lru_cache

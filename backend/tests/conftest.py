@@ -83,7 +83,7 @@ def db() -> Session:
         yield session
 
 
-def auth_header(client: TestClient, email: str) -> dict[str, str]:
+def login_as(client: TestClient, email: str) -> None:
+    """Logs the given user in on this TestClient, storing the session in its cookie jar."""
     response = client.post("/api/v1/auth/login", json={"email": email, "password": "password123"})
     assert response.status_code == 200
-    return {"Authorization": f"Bearer {response.json()['access_token']}"}

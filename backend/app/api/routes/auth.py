@@ -1,15 +1,16 @@
 import time
 from collections import defaultdict
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import ACCESS_TOKEN_COOKIE, get_current_user
+from app.core.config import settings
 from app.core.security import create_access_token, verify_password
 from app.db.session import get_db
 from app.models.user import User
 from app.repositories.user import UserRepository
-from app.schemas.auth import LoginRequest, Token
+from app.schemas.auth import LoginRequest
 from app.schemas.user import UserRead
 
 router = APIRouter()
@@ -33,8 +34,10 @@ def _is_rate_limited(key: str) -> bool:
     return len(recent) >= _LOGIN_MAX_ATTEMPTS
 
 
-@router.post("/login", response_model=Token)
-def login(data: LoginRequest, request: Request, db: Session = Depends(get_db)) -> Token:
+@router.post("/login", response_model=UserRead)
+def login(
+    data: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)
+) -> User:
     client_host = request.client.host if request.client else "unknown"
     key = f"{client_host}:{data.email}"
     if _is_rate_limited(key):
@@ -48,7 +51,21 @@ def login(data: LoginRequest, request: Request, db: Session = Depends(get_db)) -
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверный email или пароль"
         )
-    return Token(access_token=create_access_token(str(user.id)))
+    response.set_cookie(
+        key=ACCESS_TOKEN_COOKIE,
+        value=create_access_token(str(user.id)),
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        max_age=settings.access_token_expire_minutes * 60,
+        path="/",
+    )
+    return user
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(response: Response) -> None:
+    response.delete_cookie(key=ACCESS_TOKEN_COOKIE, path="/")
 
 
 @router.get("/me", response_model=UserRead)
