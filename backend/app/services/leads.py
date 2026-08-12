@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.integrations.telegram import TelegramGateway
 from app.models.lead import Lead
 from app.models.user import User, UserRole
 from app.repositories.lead import LeadRepository
@@ -33,7 +34,25 @@ class LeadService:
         self.db.commit()
         lead = self.repo.get(lead.id)
         logger.info("Lead created", extra={"lead_id": lead.id, "source": lead.source})
+        if lead.manager:
+            self._notify_manager(lead)
         return lead
+
+    def _notify_manager(self, lead: Lead) -> None:
+        manager = lead.manager
+        if not settings.telegram_bot_token or not manager.telegram_chat_id:
+            return
+        text = (
+            f"Новый лид: {lead.name or 'Без имени'}\n"
+            f"Телефон: {lead.phone}\n"
+            f"Источник: {lead.source}"
+        )
+        if lead.comment:
+            text += f"\nКомментарий: {lead.comment}"
+        try:
+            TelegramGateway(settings.telegram_bot_token).send(manager.telegram_chat_id, text)
+        except Exception:
+            logger.exception("Cannot send Telegram notification", extra={"lead_id": lead.id})
 
     def select_manager(self) -> User:
         """Choose the least-loaded available manager, then the least recently assigned."""
