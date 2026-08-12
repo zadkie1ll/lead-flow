@@ -10,7 +10,7 @@ class LeadBase(BaseModel):
     phone: str = Field(min_length=5, max_length=50)
     name: str | None = Field(default=None, max_length=200)
     comment: str | None = Field(default=None, max_length=5000)
-    source: str = Field(default="OTHER", min_length=1, max_length=200)
+    source: str = Field(min_length=1, max_length=200)
 
     @field_validator("phone")
     @classmethod

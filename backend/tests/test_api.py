@@ -36,7 +36,7 @@ def test_admin_can_create_user_and_lead(client: TestClient):
     lead_response = client.post(
         "/api/v1/leads",
         headers=headers,
-        json={"phone": "+7 999 123-45-67", "name": "Иван", "manager_id": manager_id},
+        json={"phone": "+7 999 123-45-67", "name": "Иван", "source": "website", "manager_id": manager_id},
     )
     assert lead_response.status_code == 201
     assert lead_response.json()["manager"]["id"] == manager_id
@@ -51,7 +51,7 @@ def test_manager_sees_only_own_leads(client: TestClient):
         response = client.post(
             "/api/v1/leads",
             headers=admin_headers,
-            json={"phone": "+7 999 000-00-00", "manager_id": manager_id},
+            json={"phone": "+7 999 000-00-00", "source": "website", "manager_id": manager_id},
         )
         assert response.status_code == 201
 
@@ -66,7 +66,9 @@ def test_manager_cannot_manage_users_or_create_leads(client: TestClient):
     headers = auth_header(client, "manager@testing.example.com")
     assert client.get("/api/v1/users", headers=headers).status_code == 403
     assert (
-        client.post("/api/v1/leads", headers=headers, json={"phone": "+79990000000"}).status_code
+        client.post(
+            "/api/v1/leads", headers=headers, json={"phone": "+79990000000", "source": "website"}
+        ).status_code
         == 403
     )
 
