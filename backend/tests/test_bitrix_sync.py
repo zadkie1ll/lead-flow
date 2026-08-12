@@ -5,7 +5,7 @@ from app.integrations.bitrix24 import BitrixObject
 from app.models.crm import CrmSource, CrmStageEvent
 from app.models.lead import Lead, LeadSyncStatus
 from app.models.user import User, UserRole
-from app.services.bitrix_sync import BitrixSyncService
+from app.services.bitrix_sync import MAX_BITRIX_SYNC_ATTEMPTS, BitrixSyncService
 
 
 class FakeBitrixGateway:
@@ -62,6 +62,36 @@ class FakeBitrixGateway:
                 "CREATED_TIME": "2026-08-10T10:01:00+03:00",
             }
         ]
+
+
+class FailingGateway:
+    def create_lead(self, **_kwargs):
+        raise RuntimeError("Bitrix недоступен")
+
+
+def test_bitrix_sync_abandons_lead_after_max_attempts(db: Session):
+    manager = db.scalar(select(User).where(User.role == UserRole.MANAGER))
+    assert manager
+    manager.bitrix_user_id = "24"
+    lead = Lead(
+        phone="+79990009999",
+        source="WEB",
+        manager_id=manager.id,
+        sync_attempts=MAX_BITRIX_SYNC_ATTEMPTS - 1,
+    )
+    db.add(lead)
+    db.commit()
+
+    service = BitrixSyncService(db, FailingGateway())
+    assert service.create_pending_leads() == 0
+    db.refresh(lead)
+    assert lead.sync_status == LeadSyncStatus.ABANDONED
+    assert lead.sync_attempts == MAX_BITRIX_SYNC_ATTEMPTS
+    assert lead.next_crm_retry_at is None
+
+    assert service.create_pending_leads() == 0
+    db.refresh(lead)
+    assert lead.sync_attempts == MAX_BITRIX_SYNC_ATTEMPTS
 
 
 def test_bitrix_sources_creation_and_lead_to_deal_monitoring(db: Session):

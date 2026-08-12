@@ -15,6 +15,7 @@ class LeadSyncStatus(StrEnum):
     PENDING = "pending"
     SYNCED = "synced"
     FAILED = "failed"
+    ABANDONED = "abandoned"
 
 
 class Lead(TimestampMixin, Base):

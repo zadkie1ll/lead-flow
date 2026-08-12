@@ -11,6 +11,8 @@ from app.models.lead import Lead, LeadSyncStatus
 
 logger = logging.getLogger(__name__)
 
+MAX_BITRIX_SYNC_ATTEMPTS = 10
+
 
 def _parse_datetime(value: str | None) -> datetime | None:
     if not value:
@@ -54,7 +56,7 @@ class BitrixSyncService:
             .options(joinedload(Lead.manager))
             .where(
                 Lead.bitrix_lead_id.is_(None),
-                Lead.sync_status != LeadSyncStatus.SYNCED,
+                Lead.sync_status.in_([LeadSyncStatus.PENDING, LeadSyncStatus.FAILED]),
                 or_(Lead.next_crm_retry_at.is_(None), Lead.next_crm_retry_at <= now),
             )
             .order_by(Lead.created_at)
@@ -84,11 +86,20 @@ class BitrixSyncService:
                 current = self.db.get(Lead, lead.id)
                 if current:
                     current.sync_attempts += 1
-                    current.sync_status = LeadSyncStatus.FAILED
                     current.sync_error = str(exc)[:2000]
                     current.last_crm_sync_at = now
-                    delay = min(3600, 30 * (2 ** min(current.sync_attempts - 1, 7)))
-                    current.next_crm_retry_at = now + timedelta(seconds=delay)
+                    if current.sync_attempts >= MAX_BITRIX_SYNC_ATTEMPTS:
+                        current.sync_status = LeadSyncStatus.ABANDONED
+                        current.next_crm_retry_at = None
+                        logger.error(
+                            "Giving up on Bitrix lead %s after %s attempts",
+                            lead.id,
+                            current.sync_attempts,
+                        )
+                    else:
+                        current.sync_status = LeadSyncStatus.FAILED
+                        delay = min(3600, 30 * (2 ** min(current.sync_attempts - 1, 7)))
+                        current.next_crm_retry_at = now + timedelta(seconds=delay)
                     self.db.commit()
                 logger.exception("Cannot create Bitrix lead %s", lead.id)
         return created

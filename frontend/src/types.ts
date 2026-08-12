@@ -26,7 +26,7 @@ export interface Lead {
   manager: User | null
   transferred_at: string | null
   current_status: string
-  sync_status: 'pending' | 'synced' | 'failed'
+  sync_status: 'pending' | 'synced' | 'failed' | 'abandoned'
   bitrix_lead_id: string | null
   bitrix_deal_id: string | null
   bitrix_lead_status_id: string | null
